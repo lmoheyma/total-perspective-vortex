@@ -1,4 +1,4 @@
-"""Vérifications sur S001 (téléchargé au besoin) : uv run python test_mybci.py"""
+"""Vérifications sur S001 : uv run python test_mybci.py"""
 import mne
 from mne.datasets import eegbci
 from mne.decoding import CSP as MneCSP

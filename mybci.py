@@ -29,11 +29,12 @@ EXPERIMENTS = [
     [5, 6, 9, 10, 13, 14],    # 5 : poings / pieds, réel + imaginé
 ]
 BAND = (7.0, 30.0)     # mu + bêta
-WINDOW = (0.5, 2.5)    # secondes après le signal visuel (réglé par CV sur 6 sujets)
+# secondes après le signal visuel (réglé par CV sur 6 sujets)
+WINDOW = (0.5, 2.5)
 
 
 class CSP(BaseEstimator, TransformerMixin):
-    """Common Spatial Patterns binaire : (essais, canaux, temps) -> log-variances."""
+    """CSP binaire : (essais, canaux, temps) -> log-variances."""
 
     def __init__(self, n_components=4):
         self.n_components = n_components
@@ -65,7 +66,10 @@ def make_pipeline():
 
 
 def load_epochs(subject, runs, data_dir="data"):
-    """Renvoie X (essais, canaux, temps) et y (1 = T1, 2 = T2). Télécharge si besoin."""
+    """Renvoie X (essais, canaux, temps) et y (1 = T1, 2 = T2).
+
+    Télécharge les fichiers manquants.
+    """
     files = eegbci.load_data(subject, runs, path=data_dir, update_path=False,
                              verbose="error")
     raw = mne.concatenate_raws(
@@ -84,7 +88,7 @@ def load_epochs(subject, runs, data_dir="data"):
 
 
 def split_indices(y):
-    """Découpage train / test tiré au hasard à chaque appel (sujet : pas de split figé)."""
+    """Découpage train / test tiré au hasard à chaque appel."""
     return train_test_split(np.arange(len(y)), test_size=0.2, stratify=y)
 
 
@@ -111,7 +115,8 @@ def train(subject, exp, data_dir):
     clf.fit(X_train, y_train)
     path = model_path(subject, exp)
     path.parent.mkdir(exist_ok=True)
-    # les essais de test sont enregistrés avec le modèle : predict ne les a jamais appris
+    # les essais de test sont enregistrés avec le modèle : predict ne les a
+    # jamais appris
     path.write_bytes(pickle.dumps({"clf": clf, "test_idx": test_idx}))
     print(f"modèle enregistré : {path}")
 
@@ -146,11 +151,15 @@ def evaluate_all(n_subjects, data_dir):
                 train_idx, test_idx = split_indices(y)
                 acc = make_pipeline().fit(X[train_idx], y[train_idx]).score(
                     X[test_idx], y[test_idx])
-            except Exception as e:  # un sujet défectueux n'arrête pas les autres
+            # un sujet défectueux n'arrête pas les autres
+            except Exception as e:
                 print(f"experiment {exp}: subject {subject:03d}: ignoré ({e})")
                 continue
             accs.append(acc)
-            print(f"experiment {exp}: subject {subject:03d}: accuracy = {acc:.4f}")
+            print(f"experiment {exp}: subject {subject:03d}: "
+                  f"accuracy = {acc:.4f}")
+        if not accs:
+            raise SystemExit("erreur : aucun sujet n'a pu être évalué")
         means.append(np.mean(accs))
     print(f"\nMean accuracy of the six different experiments "
           f"for all {n_subjects} subjects:")
@@ -175,7 +184,10 @@ def main():
     if not 1 <= args.subject <= 109:
         p.error("sujet attendu entre 1 et 109")
     action = train if args.mode == "train" else predict
-    action(args.subject, experiment_of(args.run), args.data)
+    try:
+        action(args.subject, experiment_of(args.run), args.data)
+    except Exception as e:  # dossier inaccessible, réseau coupé, fichier abîmé
+        raise SystemExit(f"erreur : {e}")
 
 
 if __name__ == "__main__":
