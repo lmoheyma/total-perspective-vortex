@@ -30,7 +30,6 @@ EXPERIMENTS = [
 ]
 BAND = (7.0, 30.0)     # mu + bêta
 WINDOW = (0.5, 2.5)    # secondes après le signal visuel (réglé par CV sur 6 sujets)
-SEED = 42
 
 
 class CSP(BaseEstimator, TransformerMixin):
@@ -84,9 +83,9 @@ def load_epochs(subject, runs, data_dir="data"):
     return epochs.get_data(copy=False), epochs.events[:, -1]
 
 
-def split(X, y):
-    """Même découpage pour train, predict et l'évaluation globale."""
-    return train_test_split(X, y, test_size=0.2, stratify=y, random_state=SEED)
+def split_indices(y):
+    """Découpage train / test tiré au hasard à chaque appel (sujet : pas de split figé)."""
+    return train_test_split(np.arange(len(y)), test_size=0.2, stratify=y)
 
 
 def experiment_of(run):
@@ -102,16 +101,18 @@ def model_path(subject, exp):
 
 def train(subject, exp, data_dir):
     X, y = load_epochs(subject, EXPERIMENTS[exp], data_dir)
-    X_train, _, y_train, _ = split(X, y)
+    train_idx, test_idx = split_indices(y)
+    X_train, y_train = X[train_idx], y[train_idx]
     clf = make_pipeline()
-    cv = ShuffleSplit(n_splits=10, test_size=0.2, random_state=SEED)
+    cv = ShuffleSplit(n_splits=10, test_size=0.2)
     scores = cross_val_score(clf, X_train, y_train, cv=cv)
     print(scores.round(4))
     print(f"cross_val_score: {scores.mean():.4f}")
     clf.fit(X_train, y_train)
     path = model_path(subject, exp)
     path.parent.mkdir(exist_ok=True)
-    path.write_bytes(pickle.dumps(clf))
+    # les essais de test sont enregistrés avec le modèle : predict ne les a jamais appris
+    path.write_bytes(pickle.dumps({"clf": clf, "test_idx": test_idx}))
     print(f"modèle enregistré : {path}")
 
 
@@ -119,9 +120,10 @@ def predict(subject, exp, data_dir):
     path = model_path(subject, exp)
     if not path.exists():
         raise SystemExit(f"{path} introuvable : lance d'abord train")
-    clf = pickle.loads(path.read_bytes())
+    saved = pickle.loads(path.read_bytes())
+    clf, test_idx = saved["clf"], saved["test_idx"]
     X, y = load_epochs(subject, EXPERIMENTS[exp], data_dir)
-    _, X_test, _, y_test = split(X, y)
+    X_test, y_test = X[test_idx], y[test_idx]
     correct = 0
     print("epoch nb: [prediction] [truth] equal?")
     for i, (epoch, truth) in enumerate(zip(X_test, y_test)):
@@ -141,15 +143,17 @@ def evaluate_all(n_subjects, data_dir):
         for subject in range(1, n_subjects + 1):
             try:
                 X, y = load_epochs(subject, runs, data_dir)
-                X_train, X_test, y_train, y_test = split(X, y)
-                acc = make_pipeline().fit(X_train, y_train).score(X_test, y_test)
+                train_idx, test_idx = split_indices(y)
+                acc = make_pipeline().fit(X[train_idx], y[train_idx]).score(
+                    X[test_idx], y[test_idx])
             except Exception as e:  # un sujet défectueux n'arrête pas les autres
                 print(f"experiment {exp}: subject {subject:03d}: ignoré ({e})")
                 continue
             accs.append(acc)
             print(f"experiment {exp}: subject {subject:03d}: accuracy = {acc:.4f}")
         means.append(np.mean(accs))
-    print(f"\nMean accuracy of the six experiments ({n_subjects} sujets) :")
+    print(f"\nMean accuracy of the six different experiments "
+          f"for all {n_subjects} subjects:")
     for exp, m in enumerate(means):
         print(f"experiment {exp}: accuracy = {m:.4f}")
     print(f"Mean accuracy of 6 experiments: {np.mean(means):.4f}")
