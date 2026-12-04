@@ -129,6 +129,12 @@ cross_val_score: 0.7125
 modèle enregistré : models/S004_exp3.pkl
 ```
 
+Sans numéro de run, la commande entraîne les six expériences du sujet, y compris les expériences 4 et 5 qui mélangent réel et imaginé :
+
+```sh
+uv run python mybci.py <sujet> train
+```
+
 ### Prédire
 
 ```sh
@@ -144,6 +150,8 @@ epoch 01: [1] [1] True  (0.3 ms)
 ...
 Accuracy: 0.8889
 ```
+
+Sans numéro de run, `uv run python mybci.py <sujet> predict` rejoue les essais de test des six expériences du sujet.
 
 ### Évaluer tous les sujets
 
