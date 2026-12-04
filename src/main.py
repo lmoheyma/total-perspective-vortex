@@ -4,7 +4,11 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 import os
-import glob
+import re
+import sys
+from mne.datasets import eegbci
+
+DEFAULT_DIR = "data/MNE-eegbci-data/files/eegmmidb/1.0.0"
 
 def main():
     root = tk.Tk()
@@ -14,19 +18,7 @@ def main():
     # Variables
     current_raw = None
     current_canvas = None
-    
-    # Channel names for renaming
-    channel_names_64 = [
-        'Fp1', 'Fpz', 'Fp2',
-        'AF7', 'AF3', 'AFz', 'AF4', 'AF8',
-        'F7', 'F5', 'F3', 'F1', 'Fz', 'F2', 'F4', 'F6', 'F8',
-        'FT7', 'FC5', 'FC3', 'FC1', 'FCz', 'FC2', 'FC4', 'FC6', 'FT8',
-        'T7', 'C5', 'C3', 'C1', 'Cz', 'C2', 'C4', 'C6', 'T8',
-        'TP7', 'CP5', 'CP3', 'CP1', 'CPz', 'CP2', 'CP4', 'CP6', 'TP8',
-        'P7', 'P5', 'P3', 'P1', 'Pz', 'P2', 'P4', 'P6', 'P8',
-        'PO7', 'PO3', 'POz', 'PO4', 'PO8',
-        'O1', 'Oz', 'O2', 'Iz', 'TP10', 'T9'
-    ]
+    base_directory = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_DIR
 
     def load_edf_file(filepath):
         nonlocal current_raw, current_canvas
@@ -43,11 +35,9 @@ def main():
             
             current_raw = mne.io.read_raw_edf(filepath, preload=True)
             
-            # Rename channels if needed
-            if len(current_raw.ch_names) == len(channel_names_64):
-                rename_dict = dict(zip(current_raw.ch_names, channel_names_64))
-                current_raw.rename_channels(rename_dict)
-                current_raw.set_montage("standard_1005")
+            # Noms standard ("Fc5." -> "FC5") et positions des électrodes
+            eegbci.standardize(current_raw)
+            current_raw.set_montage("colin27_1005")
             
             # Get task type from filename
             task_type = get_task_description(os.path.basename(filepath))
@@ -56,8 +46,17 @@ def main():
             view_type = view_combo.get()
             if view_type == "PSD (Power Spectral Density)":
                 fig = current_raw.compute_psd().plot(spatial_colors=True, show=False)
-            elif view_type == "Raw Signal":
-                fig = current_raw.plot(duration=10, scalings='auto', show=False)
+            elif view_type in ("Raw Signal", "Filtered Signal (7-30 Hz)"):
+                raw = current_raw
+                if view_type != "Raw Signal":
+                    raw = raw.copy().filter(7.0, 30.0, fir_design="firwin")
+                # T0/T1/T2 : annotations en bandes colorées, T1/T2 en lignes d'événements
+                events, event_id = None, None
+                if {"T1", "T2"} <= set(raw.annotations.description):
+                    event_id = {"T1": 1, "T2": 2}
+                    events, _ = mne.events_from_annotations(raw, event_id=event_id)
+                fig = raw.plot(events=events, event_id=event_id, duration=10,
+                               scalings='auto', show=False)
             elif view_type == "Frequency Bands":
                 fig = plot_frequency_bands(current_raw)
             else:
@@ -79,10 +78,11 @@ def main():
     def get_task_description(filename):
         """Get task description from EDF filename"""
         # Extract run number from filename (e.g., S001R08.edf -> R08)
-        if 'R' in filename:
-            run_num = filename.split('R')[1].split('.')[0]
+        match = re.search(r'R(\d+)', filename)
+        if match:
+            run_num = match.group(1)
             run_int = int(run_num)
-            
+
             if run_int == 1:
                 return "Baseline - Eyes Open"
             elif run_int == 2:
@@ -120,7 +120,7 @@ def main():
         band_powers = {}
         for band_name, (fmin, fmax) in bands.items():
             freq_mask = (freqs >= fmin) & (freqs <= fmax)
-            band_powers[band_name] = np.mean(psd[:, freq_mask], axis=1)
+            band_powers[band_name] = 10 * np.log10(np.mean(psd[:, freq_mask], axis=1))
         
         # Create plot
         fig, axes = plt.subplots(2, 3, figsize=(15, 10))
@@ -155,12 +155,12 @@ def main():
                 load_edf_file(filepath)
 
     def browse_directory():
+        nonlocal base_directory
         directory = filedialog.askdirectory(
             title="Select directory containing patient folders",
-            initialdir="/mnt/c/Users/louis/Downloads/archive/files/"
+            initialdir=base_directory if os.path.isdir(base_directory) else None
         )
         if directory:
-            global base_directory
             base_directory = directory
             update_patient_list()
 
@@ -256,7 +256,7 @@ def main():
     # View selection
     tk.Label(selection_frame, text="View:").pack(side=tk.LEFT, padx=(0, 5))
     view_combo = ttk.Combobox(selection_frame, width=25, state="readonly")
-    view_combo['values'] = ["PSD (Power Spectral Density)", "Raw Signal", "Frequency Bands"]
+    view_combo['values'] = ["PSD (Power Spectral Density)", "Raw Signal", "Filtered Signal (7-30 Hz)", "Frequency Bands"]
     view_combo.set("PSD (Power Spectral Density)")
     view_combo.pack(side=tk.LEFT, padx=(0, 10))
     view_combo.bind('<<ComboboxSelected>>', on_view_change)
@@ -280,9 +280,7 @@ def main():
     file_info_label.pack(fill=tk.X)
 
     # Load default directory if it exists
-    default_dir = "/mnt/c/Users/louis/Downloads/archive/files/"
-    if os.path.exists(default_dir):
-        base_directory = default_dir
+    if os.path.isdir(base_directory):
         update_patient_list()
 
     tk.mainloop()
