@@ -2,6 +2,8 @@
 
     python mybci.py 4 14 train      # sujet 4, expérience contenant le run 14
     python mybci.py 4 14 predict    # rejoue les essais de test un par un
+    python mybci.py 4 train         # les 6 expériences du sujet 4
+    python mybci.py 4 predict       # idem en prédiction
     python mybci.py                 # 6 expériences x 109 sujets
     python mybci.py --subjects 10   # idem, limité aux 10 premiers sujets
 """
@@ -171,21 +173,27 @@ def evaluate_all(n_subjects, data_dir):
 def main():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("subject", type=int, nargs="?")
-    p.add_argument("run", type=int, nargs="?")
-    p.add_argument("mode", choices=["train", "predict"], nargs="?")
+    p.add_argument("rest", nargs="*", metavar="[run] {train,predict}")
     p.add_argument("--subjects", type=int, default=109,
                    help="nombre de sujets pour l'évaluation globale")
     p.add_argument("--data", default="data", help="dossier des données")
     args = p.parse_args()
     if args.subject is None:
         return evaluate_all(args.subjects, args.data)
-    if args.run is None or args.mode is None:
-        p.error("usage : mybci.py <sujet> <run> train|predict")
+    *run, mode = args.rest or [None]
+    if mode not in ("train", "predict") or len(run) > 1 or (
+            run and not run[0].isdigit()):
+        p.error("usage : mybci.py <sujet> [run] train|predict")
     if not 1 <= args.subject <= 109:
         p.error("sujet attendu entre 1 et 109")
-    action = train if args.mode == "train" else predict
+    # sans run : les 6 expériences du sujet
+    exps = [experiment_of(int(run[0]))] if run else range(len(EXPERIMENTS))
+    action = train if mode == "train" else predict
     try:
-        action(args.subject, experiment_of(args.run), args.data)
+        for exp in exps:
+            if not run:
+                print(f"\nexperiment {exp} (runs {EXPERIMENTS[exp]})")
+            action(args.subject, exp, args.data)
     except Exception as e:  # dossier inaccessible, réseau coupé, fichier abîmé
         raise SystemExit(f"erreur : {e}")
 
