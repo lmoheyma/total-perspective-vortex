@@ -4,3 +4,4 @@ __pycache__
 *.pkl
 TODO
 uv.lock
+data/
